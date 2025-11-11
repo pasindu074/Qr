@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useRef } from "react";
-import { View, Text, Button, ActivityIndicator, Image, StyleSheet } from "react-native";
+import { View, Text, Button, ActivityIndicator, Image, StyleSheet, ScrollView } from "react-native";
 import { CameraView, useCameraPermissions } from "expo-camera";
 import Constants from "expo-constants";
+import axios from "axios";
+import API_BASE_URL from "../config/ipconfig"; // Adjust path
 
 const GOOGLE_API_KEY = Constants.expoConfig?.extra?.googleApiKey;
-
 
 export default function Index() {
   const [permission, requestPermission] = useCameraPermissions();
@@ -12,6 +13,7 @@ export default function Index() {
   const [capturedImage, setCapturedImage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [plateText, setPlateText] = useState("");
+  const [vehicleData, setVehicleData] = useState<any>(null);
 
   useEffect(() => {
     if (!permission) {
@@ -19,16 +21,29 @@ export default function Index() {
     }
   }, [permission]);
 
+  const getVehicleByPlate = async (licensePlate: string) => {
+    try {
+      const response = await axios.get(`${API_BASE_URL}/vehicle/${licensePlate}`);
+      return response.data;
+    } catch (error: any) {
+      console.error("Error fetching vehicle:", error.response?.data || error.message);
+      throw error;
+    }
+  };
+
   const captureAndExtract = async () => {
     if (!cameraRef.current) return;
 
     setLoading(true);
     setPlateText("");
+    setVehicleData(null);
 
     try {
+      // Capture photo
       const photo = await cameraRef.current.takePictureAsync({ base64: true });
       setCapturedImage(photo.uri);
 
+      // Google Vision API request
       const response = await fetch(
         `https://vision.googleapis.com/v1/images:annotate?key=${GOOGLE_API_KEY}`,
         {
@@ -57,11 +72,21 @@ export default function Index() {
         return;
       }
 
+      // Match license plate pattern
       const plateRegex = /([A-Z]{2,3}[-\s]?\d{3,4})|(\d{2,3}[-\s]?[A-Z]{2,3})/g;
       const match = allText.match(plateRegex);
 
       if (match && match.length > 0) {
-        setPlateText(match[0]);
+        const detectedPlate = match[0];
+        setPlateText(detectedPlate);
+
+        // Fetch vehicle details from backend
+        try {
+          const vehicle = await getVehicleByPlate(detectedPlate);
+          setVehicleData(vehicle);
+        } catch (err) {
+          setVehicleData({ error: "Vehicle not found in database." });
+        }
       } else {
         setPlateText("❌ No number plate pattern found");
       }
@@ -91,7 +116,7 @@ export default function Index() {
   }
 
   return (
-    <View style={styles.container}>
+    <ScrollView contentContainerStyle={styles.container}>
       {!capturedImage ? (
         <CameraView style={styles.camera} ref={cameraRef} facing="back" />
       ) : (
@@ -103,9 +128,7 @@ export default function Index() {
       ) : (
         <>
           <Button title="📸 Capture Plate" onPress={captureAndExtract} />
-          {capturedImage && (
-            <Button title="🔁 Retake" onPress={() => setCapturedImage(null)} />
-          )}
+          {capturedImage && <Button title="🔁 Retake" onPress={() => { setCapturedImage(null); setPlateText(""); setVehicleData(null); }} />}
         </>
       )}
 
@@ -115,13 +138,29 @@ export default function Index() {
           <Text style={styles.resultText}>{plateText}</Text>
         </View>
       )}
-    </View>
+
+      {vehicleData && (
+        <View style={styles.resultBox}>
+          <Text style={styles.resultLabel}>Vehicle Details:</Text>
+          {vehicleData.error ? (
+            <Text style={styles.resultText}>{vehicleData.error}</Text>
+          ) : (
+            <>
+              <Text>Owner: {vehicleData.email}</Text>
+              <Text>Model: {vehicleData.model}</Text>
+              <Text>Color: {vehicleData.color}</Text>
+              <Text>Made In: {vehicleData.make}</Text>
+            </>
+          )}
+        </View>
+      )}
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
-    flex: 1,
+    flexGrow: 1,
     backgroundColor: "#f5f5f5",
     alignItems: "center",
     justifyContent: "center",
@@ -129,13 +168,13 @@ const styles = StyleSheet.create({
   },
   camera: {
     width: "100%",
-    height: "70%",
+    height: 400,
     borderRadius: 10,
     overflow: "hidden",
   },
   capturedImage: {
     width: "100%",
-    height: "70%",
+    height: 400,
     borderRadius: 10,
     marginBottom: 10,
   },
@@ -153,7 +192,7 @@ const styles = StyleSheet.create({
     marginBottom: 5,
   },
   resultText: {
-    fontSize: 22,
+    fontSize: 18,
     color: "#007BFF",
     fontWeight: "bold",
     textAlign: "center",
